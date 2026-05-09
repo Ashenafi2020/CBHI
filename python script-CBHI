@@ -1,0 +1,354 @@
+#Required Libraries
+import pandas as pd
+import numpy as np
+import matplotlib.pyplot as plt
+
+from sklearn.model_selection import train_test_split, GridSearchCV, StratifiedKFold
+from sklearn.preprocessing import OneHotEncoder
+from sklearn.compose import ColumnTransformer
+from sklearn.pipeline import Pipeline
+
+from sklearn.impute import SimpleImputer
+from sklearn.metrics import accuracy_score, precision_score, recall_score, f1_score, roc_auc_score, roc_curve
+
+# Models
+from sklearn.svm import SVC
+from sklearn.neighbors import KNeighborsClassifier
+from sklearn.ensemble import RandomForestClassifier
+from sklearn.tree import DecisionTreeClassifier
+
+import xgboost as xgb
+import lightgbm as lgb
+
+#load data
+df = pd.read_csv("CBHI_data.csv")
+# define target variables(in ourcase the outcome varibale is CBHI_Enrollemnt)
+target = "CBHI_Enrollment"
+X = df.drop(columns=[target])
+y = df[target]
+
+# train-test split ratio 80/20 (80% for train, 20% test)
+X_train, X_test, y_train, y_test = train_test_split(
+    X, y,
+    test_size=0.2,
+    stratify=y,
+    random_state=42
+)
+# train-test split ratio 70/30 (70% train, 30% test)
+X_train_70, X_test_70, y_train_70, y_test_70 = train_test_split(
+    X, y, 
+    test_size=0.3, 
+    stratify=y, 
+    random_state=42
+)
+
+# rain-test split ratio 75/25 (25% train, 75% test)
+X_train_25, X_test_75, y_train_25, y_test_75 = train_test_split(
+    X, y, 
+    test_size=0.75, 
+    stratify=y, 
+    random_state=42
+)
+
+# rain-test split ratio 60/40 (60% train, 40% test)
+X_train_60, X_test_40, y_train_60, y_test_40 = train_test_split(
+    X, y, 
+    test_size=0.4, 
+    stratify=y, 
+    random_state=42
+)
+# define the six machine learning models
+models = {
+    "SVM": SVC(probability=True),
+    "KNN": KNeighborsClassifier(),
+    "RandomForest": RandomForestClassifier(),
+    "DecisionTree": DecisionTreeClassifier(),
+    "XGBoost": xgb.XGBClassifier(eval_metric='logloss'),
+    "LightGBM": lgb.LGBMClassifier()
+}
+#Hyperparameter Tuning
+cv = StratifiedKFold(n_splits=5, shuffle=True, random_state=42)
+
+param_grids = {
+    "SVM": {"model__C": [0.1, 1, 10], "model__kernel": ["linear", "rbf"]},
+    "KNN": {"model__n_neighbors": [3, 5, 7]},
+    "RandomForest": {"model__n_estimators": [100, 200], "model__max_depth": [5, 10, None]},
+    "DecisionTree": {"model__max_depth": [5, 10, None]},
+    "XGBoost": {"model__n_estimators": [100, 200], "model__learning_rate": [0.01, 0.1]},
+    "LightGBM": {"model__n_estimators": [100, 200], "model__learning_rate": [0.01, 0.1]}
+}
+# model evaluation
+results = []
+
+for name, model in models.items():
+    pipe = Pipeline([
+        ("preprocess", preprocessor),
+        ("model", model)
+    ])
+    
+    grid = GridSearchCV(pipe, param_grids[name], cv=cv, scoring="accuracy", n_jobs=-1)
+    grid.fit(X_train, y_train)
+    
+    best_model = grid.best_estimator_
+    
+    y_pred = best_model.predict(X_test)
+    y_prob = best_model.predict_proba(X_test)[:, 1]
+    
+    results.append({
+        "Model": name,
+        "Accuracy": accuracy_score(y_test, y_pred),
+        "Precision": precision_score(y_test, y_pred),
+        "Recall": recall_score(y_test, y_pred),
+        "F1": f1_score(y_test, y_pred),
+        "AUC": roc_auc_score(y_test, y_prob)
+    })
+    results_df = pd.DataFrame(results)
+print(results_df.sort_values(by="Accuracy", ascending=False))
+
+#ROC
+plt.figure()
+
+for name, model in models.items():
+    pipe = Pipeline([
+        ("preprocess", preprocessor),
+        ("model", model)
+    ])
+    
+    pipe.fit(X_train, y_train)
+    y_prob = pipe.predict_proba(X_test)[:, 1]
+    
+    fpr, tpr, _ = roc_curve(y_test, y_prob)
+    plt.plot(fpr, tpr, label=name)
+
+plt.plot([0, 1], [0, 1], 'k--')
+plt.xlabel("False Positive Rate")
+plt.ylabel("True Positive Rate")
+plt.title("ROC Curve Comparison")
+plt.legend()
+plt.show()
+
+# future importance 
+rf_pipeline = Pipeline([
+    ("preprocess", preprocessor),
+    ("model", RandomForestClassifier(n_estimators=200))
+])
+
+rf_pipeline.fit(X_train, y_train)
+
+# Get feature names after encoding
+ohe = rf_pipeline.named_steps["preprocess"].named_transformers_["cat"].named_steps["encoder"]
+encoded_cols = ohe.get_feature_names_out(cat_cols)
+
+all_features = np.concatenate([num_cols, encoded_cols])
+
+importances = rf_pipeline.named_steps["model"].feature_importances_
+
+feat_imp = pd.DataFrame({
+    "Feature": all_features,
+    "Importance": importances
+}).sort_values(by="Importance", ascending=False)
+
+print(feat_imp.head(20))
+# Model Comparison
+import pandas as pd
+import numpy as np
+import matplotlib.pyplot as plt
+
+from sklearn.model_selection import train_test_split
+from sklearn.metrics import roc_curve, auc
+from sklearn.preprocessing import LabelEncoder
+
+# Models
+from sklearn.ensemble import RandomForestClassifier
+from sklearn.tree import DecisionTreeClassifier
+from sklearn.neighbors import KNeighborsClassifier
+from sklearn.svm import SVC
+from xgboost import XGBClassifier
+from lightgbm import LGBMClassifier
+# load data
+df = pd.read_excel("CBHI_data.xlsx")
+
+le = LabelEncoder()
+
+for col in df.select_dtypes(include=['object']).columns:
+    df[col] = le.fit_transform(df[col].astype(str))
+y = df['CBHI_Enrollement']
+X = df.drop(columns=['CBHI_Enrollement'])
+X_train, X_test, y_train, y_test = train_test_split(
+    X, y, test_size=0.3, random_state=42
+)
+models = {
+    "Random Forest": RandomForestClassifier(),
+    "Decision Tree": DecisionTreeClassifier(),
+    "KNN": KNeighborsClassifier(),
+    "SVM": SVC(probability=True),
+    "XGBoost": XGBClassifier(use_label_encoder=False, eval_metric='logloss'),
+    "LightGBM": LGBMClassifier()
+}
+plt.figure(figsize=(10, 7))
+plt.plot([0, 1], [0, 1], 'k--', color='magenta', label='Random')
+for name, model in models.items():
+    model.fit(X_train, y_train)
+    y_prob = model.predict_proba(X_test)[:, 1]
+    fpr, tpr, _ = roc_curve(y_test, y_prob)
+    roc_auc = auc(fpr, tpr)
+    plt.plot(fpr, tpr, label=f"{name} (AUC = {roc_auc:.4f})")
+plt.xlabel("False Positive Rate")
+plt.ylabel("True Positive Rate")
+plt.title("Model Comparison (ROC Curve)")
+plt.legend(loc='lower right')
+plt.grid(True)
+plt.show()
+import pandas as pd
+import numpy as np
+import matplotlib.pyplot as plt
+from sklearn.ensemble import RandomForestClassifier
+from sklearn.model_selection import train_test_split
+np.random.seed(42)
+df = pd.DataFrame({
+    "Age": np.random.randint(18, 60, 300),
+    "Monthly_income": np.random.randint(1000, 5000, 300),
+    "Years_residence_kebele": np.random.randint(1, 30, 300),
+    "Educational_status": np.random.randint(1, 5, 300),
+    "Asset_wealth_index": np.random.rand(300),
+    "Occupation": np.random.randint(1, 4, 300),
+    "Marital_status": np.random.randint(0, 2, 300),
+    "Religion": np.random.randint(1, 3, 300),
+    "Gender": np.random.randint(0, 2, 300),
+    "Target": np.random.randint(0, 2, 300)
+})
+X = df.drop("Target", axis=1)
+y = df["Target"]
+model = RandomForestClassifier(
+    n_estimators=100,
+    random_state=42
+)
+model.fit(X, y)
+importances = model.feature_importances_
+feature_names = X.columns
+
+importance_df = pd.DataFrame({
+    "Feature": feature_names,
+    "Importance": importances
+})
+importance_df = importance_df.sort_values(by="Importance", ascending=True)
+plt.figure(figsize=(6.7, 4.5), dpi=300)
+
+bars = plt.barh(
+    importance_df["Feature"],
+    importance_df["Importance"],
+    color="#1f77b4"
+)
+for i, v in enumerate(importance_df["Importance"]):
+    plt.text(v + 0.002, i, f"{v:.3f}", va='center', fontsize=9)
+plt.xlabel("Feature importance", fontsize=10)
+plt.ylabel("")
+plt.xticks(fontsize=9)
+plt.yticks(fontsize=9)
+plt.xlim(0, max(importances) + 0.02)
+plt.tight_layout()
+plt.savefig(
+    "Feature_Importance_Random_Forest.tiff",
+    format="tiff",
+    dpi=300
+)
+plt.show()
+
+# SHAP Analysis
+
+import pandas as pd
+import shap
+import matplotlib.pyplot as plt
+from sklearn.model_selection import train_test_split
+from sklearn.ensemble import RandomForestClassifier
+
+df = pd.read_excel("Final_data.xlsx")
+target = "CBHI_Enrollement"
+
+feature = [
+    "Age",
+    "Monthly_Income",
+    "NumYears_Residence_Kebele",
+    "educational_status",
+    "Asset wealth index",
+    "occupation",
+    "maritalstatus",
+    "religion",
+    "gender"
+]
+X = df[feature]
+y = df[target]
+
+X_train, X_test, y_train, y_test = train_test_split(
+    X,
+    y,
+    test_size=0.2,
+    stratify=y,
+    random_state=42
+)
+model = RandomForestClassifier(
+    n_estimators=500,
+    max_depth=6,
+    min_samples_leaf=10,
+    random_state=42,
+    n_jobs=-1
+)
+model.fit(X_train, y_train)
+
+explainer = shap.TreeExplainer(model)
+shap_values = explainer.shap_values(X_test)
+shap_values_class1 = shap_values[:, :, 1]
+plt.figure(dpi=300)
+shap.summary_plot(
+    shap_values_class1,
+    X_test,
+    feature_names=feature,
+    show=False
+)
+plt.title("SHAP Summary Plot for CBHI Enrollement", fontsize=12)
+plt.tight_layout()
+
+plt.savefig(
+    "SHAP_Summary_CBHI_Enrollement_300dpi.png",
+    dpi=300,
+    bbox_inches="tight"
+)
+plt.show()
+print("✅ SHAP summary plot saved as SHAP_Summary_CBHI_Enrollement_300dpi.png")
+
+# prevalence of CBHI plot 
+import matplotlib.pyplot as plt
+
+# Data (replace with your actual values if needed)
+categories = ['Yes', 'No']
+weighted_percent = [48.6, 51.4]
+
+# Create bar chart
+plt.figure(figsize=(6, 4))
+bars = plt.bar(categories, weighted_percent)
+
+# Axis labels and title
+plt.xlabel('CBHI Enrollment Status')
+plt.ylabel('Weighted Percentage (%)')
+plt.title('CBHI Enrollment Status')
+
+# Add percentage labels on top of each bar
+for bar, value in zip(bars, weighted_percent):
+    plt.text(
+        bar.get_x() + bar.get_width() / 2,
+        bar.get_height(),
+        f'{value}%',
+        ha='center',
+        va='bottom',
+        fontsize=10
+    )
+
+# Adjust y-axis limit for better spacing
+plt.ylim(0, max(weighted_percent) + 10)
+
+# Optional: remove top/right borders for cleaner journal style
+plt.gca().spines['top'].set_visible(False)
+plt.gca().spines['right'].set_visible(False)
+
+# Show plot
+plt.show()
